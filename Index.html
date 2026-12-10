@@ -1,9 +1,11 @@
 <!doctype html>
 <html lang="es">
+
 <head>
   <base target="_top">
   <?!= include('Stylesheet'); ?>
 </head>
+
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
@@ -11,7 +13,17 @@
         <div class="eyebrow">Colecciones</div>
         <h1>Vinilos</h1>
       </div>
-      <button class="ghost-btn" id="refreshBtn" title="Actualizar datos">↻ Actualizar</button>
+
+      <div class="topbar-actions">
+        <label class="collection-picker" for="collectionSelect">
+          <span>Colección</span>
+          <select id="collectionSelect" aria-label="Elegir colección"></select>
+        </label>
+
+        <button class="ghost-btn" id="refreshBtn" title="Actualizar datos">
+          ↻ Actualizar
+        </button>
+      </div>
     </header>
 
     <nav class="tabs" aria-label="Secciones">
@@ -37,8 +49,12 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <div id="loader" class="loader-wrap"><div class="loader"></div><div>Cargando colección…</div></div>
+  <div id="loader" class="loader-wrap">
+    <div class="loader"></div>
+    <div>Cargando colección…</div>
+  </div>
 
   <?!= include('JavaScript'); ?>
 </body>
+
 </html>
