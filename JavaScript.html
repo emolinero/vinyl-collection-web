@@ -260,7 +260,9 @@
   }
 
   function albumCard(a) {
-    return `<article class="album-card album-link" data-album-id="${a.id}">${cover(a)}<div class="album-body"><div class="album-title">${escapeHtml(a.title)}</div><div class="album-artist">${escapeHtml(a.displayArtist)}</div><div class="album-extra">${[a.releaseYear, a.editionYear ? `ed. ${a.editionYear}` : '', a.origin].filter(Boolean).join(' · ')}</div></div></article>`;
+    const contentsCount = state.data.stats.studioContentsByAlbum?.[String(a.id)]?.length || 0;
+    const contentsLabel = contentsCount === 1 ? '1 álbum de estudio incluido' : `${contentsCount} álbumes de estudio incluidos`;
+    return `<article class="album-card album-link" data-album-id="${a.id}">${cover(a)}<div class="album-body"><div class="album-title">${escapeHtml(a.title)}</div><div class="album-artist">${escapeHtml(a.displayArtist)}</div><div class="album-extra">${[a.releaseYear, a.editionYear ? `ed. ${a.editionYear}` : '', a.origin].filter(Boolean).join(' · ')}</div>${contentsCount ? `<div class="album-extra">${contentsLabel}</div>` : ''}</div></article>`;
   }
 
   function renderArtists() {
@@ -279,14 +281,14 @@
     openModal(`
       <h2>${escapeHtml(artist)}</h2>
       <div class="muted" style="margin-bottom:18px">${albums.length} copias · ${uniqueAlbums} álbumes distintos</div>
-      ${studioDiscographyDetail(stats?.studioDiscography)}
       <div class="album-grid">${albums.map(albumCard).join('')}</div>
+      ${studioDiscographyDetail(stats?.studioDiscography)}
     `);
     const modalContent = document.getElementById('modalContent');
     bindAlbumLinks(modalContent);
     modalContent.querySelectorAll('[data-studio-missing]').forEach(button =>
       button.addEventListener('click', () => {
-        const album = stats.studioDiscography.missing[Number(button.dataset.studioMissing)];
+        const album = stats.studioDiscography.albums[Number(button.dataset.studioMissing)];
         openMissingStudioAlbum(artist, album);
       })
     );
@@ -300,16 +302,29 @@
       </section>`;
     }
 
-    const { owned, total, missing } = discography;
+    const { owned, total, albums } = discography;
     return `
       <section class="studio-discography">
         <h3>Álbumes de estudio</h3>
         <div>${owned} de ${total} en la colección</div>
         <progress value="${owned}" max="${total}" aria-label="Álbumes de estudio en la colección"></progress>
-        ${missing.length ? `<details open>
-          <summary>${missing.length === 1 ? 'Falta 1 álbum de estudio' : `Faltan ${missing.length} álbumes de estudio`}</summary>
-          <ul class="studio-missing">${missing.map((album, index) => `<li><button type="button" class="studio-detail-link" data-studio-missing="${index}">${escapeHtml(album.title)}</button>${album.year ? ` (${album.year})` : ''}</li>`).join('')}</ul>
-        </details>` : '<div class="muted">Discografía de estudio completa.</div>'}
+        <table class="studio-albums">
+          <thead><tr><th scope="col">Álbum</th><th scope="col">Año</th><th scope="col">Estado</th></tr></thead>
+          <tbody>${albums.map((album, index) => {
+            const title = escapeHtml(album.title);
+            let albumLink = title;
+            if (album.copyId) {
+              albumLink = `<button type="button" class="studio-detail-link album-link" data-album-id="${escapeAttr(album.copyId)}">${title}</button>`;
+            } else if (!album.inCollection) {
+              albumLink = `<button type="button" class="studio-detail-link" data-studio-missing="${index}">${title}</button>`;
+            }
+            return `<tr>
+              <th scope="row">${albumLink}</th>
+              <td>${album.year ? escapeHtml(album.year) : '—'}</td>
+              <td class="${album.inCollection ? 'studio-owned' : 'muted'}">${album.inCollection ? 'En colección' : 'Falta'}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
       </section>`;
   }
 
@@ -350,7 +365,7 @@
             <tbody>${sorted.map(({ artist, studioDiscography }) => `<tr>
               <th scope="row"><button type="button" class="studio-detail-link" data-studio-artist="${escapeAttr(artist)}">${escapeHtml(artist)}</button></th>
               ${studioDiscography
-                ? `<td>${studioDiscography.owned} de ${studioDiscography.total}</td><td>${studioDiscography.missing.length}</td>`
+                ? `<td>${studioDiscography.owned} de ${studioDiscography.total}</td><td>${studioDiscography.total - studioDiscography.owned}</td>`
                 : '<td colspan="2" class="muted">Pendiente de referencia</td>'}
             </tr>`).join('')}</tbody>
           </table>
@@ -392,6 +407,7 @@
 
   const albumSources = state.data.stats.studioSourcesByAlbum?.[String(a.id)];
   const sources = Array.isArray(albumSources) ? albumSources : [];
+  const contents = state.data.stats.studioContentsByAlbum?.[String(a.id)] || [];
 
   openModal(`
     <div class="detail-grid">
@@ -420,12 +436,25 @@
           ${detail('País edición', a.editionCountry)}
         </div>
 
+        ${contents.length ? `
+          <section class="studio-contents">
+            <h3>Álbumes de estudio incluidos</h3>
+            <ul>
+              ${contents.map(album => `<li>
+                ${escapeHtml(album.title)} (${escapeHtml(album.year)})
+                ${a.displayArtists?.length > 1 ? ` · ${escapeHtml(album.artist)}` : ''}
+                ${studioSourceLinks(album.sources)}
+              </li>`).join('')}
+            </ul>
+          </section>
+        ` : ''}
+
         ${
           a.discogsUrl || sources.length
             ? `
               <div class="actions">
                 ${a.discogsUrl ? `<a class="ghost-btn album-source-link" href="${escapeAttr(a.discogsUrl)}" target="_blank" rel="noopener noreferrer">Ver edición en Discogs ↗</a>` : ''}
-                ${studioSourceLinks(sources)}
+                ${contents.length ? '' : studioSourceLinks(sources)}
               </div>
             `
             : ''
@@ -446,7 +475,12 @@
   function bindAlbumLinks(root) { root.querySelectorAll('.album-link').forEach(el => el.addEventListener('click', e => { e.stopPropagation(); openAlbum(el.dataset.albumId) })); }
   function markListened(id) { google.script.run.withSuccessHandler(() => toast('Marcado como escuchado')).withFailureHandler(e => toast(e.message)).markRecommendationListened(id); }
   function replaceRec(id) { google.script.run.withSuccessHandler(a => { if (a) { state.data.recommendations[0] = a; renderHome(); toast('Nueva sugerencia'); } }).withFailureHandler(e => toast(e.message)).replaceRecommendation(id); }
-  function openModal(html) { document.getElementById('modalContent').innerHTML = html; document.getElementById('modal').classList.remove('hidden'); }
+  function openModal(html) {
+    const content = document.getElementById('modalContent');
+    content.innerHTML = html;
+    document.getElementById('modal').classList.remove('hidden');
+    content.closest('.modal-card').scrollTop = 0;
+  }
   function closeModal() { document.getElementById('modal').classList.add('hidden'); }
   function showLoader(on) { document.getElementById('loader').style.display = on ? 'flex' : 'none'; }
   function toast(msg) { const el = document.getElementById('toast'); el.textContent = msg; el.classList.remove('hidden'); setTimeout(() => el.classList.add('hidden'), 2500); }

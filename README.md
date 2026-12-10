@@ -48,6 +48,7 @@ La interfaz se prueba en Apps Script porque llama al servidor mediante `google.s
 | `Artistas` | Catálogo de nombres y países. `Artista (Clave)` es el nombre visible. `Artista (Vista) - No Ordenado` es el valor del desplegable y la clave alfabética, o *File Under*. `País Artista` se usa para calcular `Origen`. |
 | `Artistas-Alfabético` | Vista ordenada que alimenta el desplegable de `Artista` en `Vinilos`. Cargá o corregí los nombres en `Artistas`. |
 | `Discografía de estudio` | Lista editable de álbumes de estudio por artista. El modal y las estadísticas la usan para mostrar cuántos álbumes de referencia están en la colección seleccionada. |
+| `Álbumes por edición` | Relaciones confirmadas entre una edición de Discogs y los álbumes de estudio completos que incluye. |
 | `Registro MusicBrainz` | Confirmación de artistas y revisión de los álbumes propuestos, con sus fuentes, decisiones y lotes de importación. |
 | `Recomendaciones Web` | Historial que genera la app por fecha y colección. `Id Vinilo` lo vincula con `Vinilos`. |
 | `Discogs Pendientes` | Candidatos de edición para revisar antes de pegar un enlace en `Vinilos`. |
@@ -65,7 +66,16 @@ La referencia inicial cubre ABBA, Dire Straits y Soda Stereo. Para ampliarla, ej
 - Agregá una fila por álbum de estudio del artista, incluidos los que todavía no tenés. Usá el nombre de `Artista (Clave)` y completá `Título`, `Año Lanzamiento` con el año original y `Fuente` con la discografía de referencia. Incluí únicamente los títulos que quieras contar como parte de ese canon.
 - Si un título está escrito de otra forma en `Vinilos`, agregalo en `Alias en Vinilos`. Podés cargar varios alias separados por `|`. El cotejo tolera diferencias de tildes, mayúsculas y puntuación. Si el título o alias identifica un solo álbum del artista, se cuenta aunque el año difiera. Cuando varios álbumes comparten el título, el año permite elegir uno.
 - La búsqueda también reconoce variantes con o sin `The` al principio y etiquetas de edición como `(Remastered 2009)` o `(2018 Remix)`. En esas variantes, los años cargados deben coincidir. Las filas del mismo título y año que solo difieren en una etiqueta de edición reconocida cuentan como un álbum de referencia.
-- Dos copias o reediciones del mismo título de referencia cuentan una sola vez. Si `Características` identifica el formato principal como single, EP, compilado o vivo, la copia queda fuera del conteo. El modal del artista muestra el total y la lista de faltantes abierta. La fuente se abre desde la ficha del álbum, ya sea una copia en la colección o un título faltante. Estadísticas muestra todos los artistas de la colección seleccionada, con sus cantidades o el estado **Pendiente de referencia**. Cada nombre abre su ficha.
+- Si el título de la copia queda sin cotejar y tiene un enlace a una edición en `DiscoGS`, la web usa el título y el año del máster de Discogs para buscarla en la discografía de estudio del artista. Así podés conservar el título de tapa en `Vinilos`. Si la edición carece de máster o el máster usa otro título, podés cargar un alias manual.
+- Dos copias o reediciones del mismo título de referencia cuentan una sola vez. Si `Características` identifica el formato principal como single, EP, compilado o vivo, la copia queda fuera del conteo. El modal del artista muestra primero las tapas de tus copias. Debajo, la discografía completa aparece ordenada por año, con el total y el estado de cada álbum en la colección seleccionada. Cada título abre la ficha de una copia disponible o la referencia del álbum faltante. Estadísticas muestra todos los artistas de la colección seleccionada, con sus cantidades o el estado **Pendiente de referencia**. Cada nombre abre su ficha.
+
+### Cajas con varios álbumes
+
+Registrá la caja en una sola fila de `Vinilos` con el título de tapa y el enlace a la edición en `DiscoGS`. En `Álbumes por edición`, cargá una fila por cada álbum completo. Usá el ID numérico o el enlace de la edición y copiá el artista, el título y el año original desde `Discografía de estudio`. La edición 25193398 de Guns n' Roses, por ejemplo, tiene una fila para `Use Your Illusion I` y otra para `Use Your Illusion II`, ambas con año 1991.
+
+Las relaciones confirmadas tienen prioridad sobre el cotejo por título, formato y máster. La tarjeta de la galería indica cuántos álbumes de estudio incluye la caja y su ficha muestra los títulos. La discografía cuenta cada uno una vez aunque también lo tengas por separado. En otra planilla, `setupStudioDiscography` crea la hoja de relaciones.
+
+Para buscar candidatos, ejecutá `sugerirAlbumesPorEdicion` desde Apps Script. Revisa las cajas con enlace a Discogs que tengan `Box Set`, `Caja` o `Cofre` en `Características`. El registro de ejecución muestra las secciones del listado de pistas que coinciden con la discografía de referencia. Confirmá que la sección contenga el álbum completo antes de agregar su fila a `Álbumes por edición`.
 
 ### Importar desde MusicBrainz
 
@@ -86,7 +96,7 @@ Si la importación termina con `artistasImportados: 0` y sin pausa, revisá `yaI
 Guardá el token en **Configuración del proyecto → Propiedades de la secuencia de comandos** con el nombre `DISCOGS_TOKEN`. El servidor lo usa para las consultas HTTP. Guardá en Git solo el código y la configuración sin credenciales.
 
 - En `Vinilos`, pegá en `DiscoGS` el enlace a una edición concreta con `/release/ID`. La edición aporta la URL de portada, los créditos y los datos que usa la sincronización.
-- Si tenés una portada propia, cargá su URL directa en `URL portada`. Esa URL tiene prioridad y evita consultar Discogs por la portada de esa copia. El navegador descarga directamente la imagen desde la URL que recibió.
+- Si tenés una portada propia, cargá su URL directa en `URL portada`. Esa URL tiene prioridad y evita consultar Discogs por la portada de esa copia. El cotejo de la discografía de estudio puede consultar la edición igualmente. El navegador descarga directamente la imagen desde la URL que recibió.
 - La web filtra primero por colección y después resuelve portadas. Apps Script guarda los metadatos por ID de edición en caché durante un máximo de seis horas. Una URL ausente en caché aún puede requerir una consulta antes de mostrar la galería. Usar **Todos** amplía la cantidad de discos que se recorren.
 - Si Discogs responde `429`, Apps Script pausa las consultas durante el intervalo de `Retry-After`, o 60 segundos si ese valor falta o es inválido. Las portadas disponibles en caché se pueden seguir mostrando.
 

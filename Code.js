@@ -56,8 +56,17 @@ function getBootstrapData(collectionName) {
   }));
   const coversResolvedAt = Date.now();
   const studioDiscographies = getStudioDiscographies_(ss);
+  const studioEditions = getStudioEditions_(ss, studioDiscographies);
   const discographiesReadAt = Date.now();
-  const stats = computeStats_(albums, studioDiscographies);
+  const discogsMastersByRelease = new Map();
+  const stats = computeStats_(albums, studioDiscographies, album => {
+    const releaseId = discogsReleaseId_(album.discogsUrl);
+    if (!releaseId) return null;
+    if (!discogsMastersByRelease.has(releaseId)) {
+      discogsMastersByRelease.set(releaseId, resolveDiscogsStudioMaster_(album, discogs));
+    }
+    return discogsMastersByRelease.get(releaseId);
+  }, studioEditions);
   const statsReadyAt = Date.now();
   const recommendations = getOrCreateTodaysRecommendations_(albums, selectedCollection);
   const finishedAt = Date.now();
@@ -226,13 +235,7 @@ function resolveCoverUrl_(album, discogs) {
     return '';
   }
 
-  const tokenStartedAt = Date.now();
-  const token =
-    PropertiesService
-      .getScriptProperties()
-      .getProperty('DISCOGS_TOKEN');
-  if (discogs) discogs.leerTokenMs += Date.now() - tokenStartedAt;
-
+  const token = getDiscogsToken_(discogs);
   if (!token) {
     return '';
   }
@@ -259,9 +262,10 @@ function resolveCoverUrl_(album, discogs) {
   }
 }
 
-function computeStats_(albums, studioDiscographies = new Map()) {
+function computeStats_(albums, studioDiscographies = new Map(), resolveStudioMaster, studioEditions = new Map()) {
   const byArtist = new Map();
   const studioSourcesByAlbum = new Map();
+  const studioContentsByAlbum = new Map();
   const uniqueAlbums = new Set();
   const byDecade = {};
   const byOrigin = {};
@@ -273,6 +277,8 @@ function computeStats_(albums, studioDiscographies = new Map()) {
   albums.forEach(a => {
     const { displayArtists, artistSortNames } = a.artistSortNames ? a : enrichAlbum_(a);
     const artistKeys = new Set();
+    const edition = studioEditions.get(discogsReleaseId_(a.discogsUrl));
+    const studioContents = [];
     displayArtists.forEach((artist, index) => {
       const key = normalizeArtistKey_(artist);
       if (artistKeys.has(key)) return;
@@ -284,16 +290,20 @@ function computeStats_(albums, studioDiscographies = new Map()) {
           copies: 0,
           titles: new Set(),
           studioAlbums: studioDiscographies.get(key),
-          studioOwned: new Set(),
+          studioOwned: new Map(),
         });
       }
       const rec = byArtist.get(key);
       rec.copies += 1;
       rec.titles.add(normalizeTitleKey_(a.title));
       if (rec.studioAlbums) {
-        const studio = matchStudioAlbum_(a, rec.studioAlbums);
-        if (studio) {
-          rec.studioOwned.add(studio);
+        const matched = edition ? null : matchStudioAlbum_(a, rec.studioAlbums, resolveStudioMaster);
+        const studioAlbums = edition ? edition.get(key) || [] : matched ? [matched] : [];
+        for (const studio of studioAlbums) {
+          rec.studioOwned.set(studio, rec.studioOwned.get(studio) || a.id || '');
+          if (edition) {
+            studioContents.push({ title: studio.title, year: studio.year, artist, sources: [...studio.sources] });
+          }
           if (a.id && studio.sources.size) {
             const sources = studioSourcesByAlbum.get(a.id) || new Set();
             studio.sources.forEach(url => sources.add(url));
@@ -302,6 +312,7 @@ function computeStats_(albums, studioDiscographies = new Map()) {
         }
       }
     });
+    if (a.id && studioContents.length) studioContentsByAlbum.set(a.id, studioContents);
     uniqueAlbums.add(JSON.stringify([[...artistKeys].sort(), normalizeTitleKey_(a.title)]));
 
     if (Number.isInteger(a.releaseYear) && a.releaseYear > 0) {
@@ -343,6 +354,7 @@ function computeStats_(albums, studioDiscographies = new Map()) {
     avgUniqueAlbumsPerArtist: artistCount ? round_(uniqueAlbumCount / artistCount, 2) : 0,
     artists,
     studioSourcesByAlbum: Object.fromEntries([...studioSourcesByAlbum].map(([id, sources]) => [id, [...sources]])),
+    studioContentsByAlbum: Object.fromEntries(studioContentsByAlbum),
     byDecade: objectToSeries_(byDecade),
     byOrigin: objectToSeries_(byOrigin),
     byStore: objectToSeries_(byStore).sort((a, b) => b.value - a.value),
@@ -1284,7 +1296,51 @@ function fetchDiscogs_(url, token, discogs) {
   }
 }
 
-function getDiscogsReleaseMetadata_(discogsUrl, token, discogs) {
+function getDiscogsToken_(discogs) {
+  const startedAt = Date.now();
+  const token = PropertiesService.getScriptProperties().getProperty('DISCOGS_TOKEN');
+  if (discogs) discogs.leerTokenMs += Date.now() - startedAt;
+  return token;
+}
+
+function resolveDiscogsStudioMaster_(album, discogs) {
+  try {
+    const token = getDiscogsToken_(discogs);
+    if (!token) return null;
+    const release = getDiscogsReleaseMetadata_(album.discogsUrl, token, discogs, { requireMasterId: true });
+    if (!release?.masterId || isNonStudioFormat_(release.features)) return null;
+    return getDiscogsMasterMetadata_(release.masterId, token, discogs);
+  } catch (error) {
+    if (discogs) discogs.errores++;
+    console.error(`Máster Discogs: ${album.artist} — ${album.title}: ${error}`);
+    return null;
+  }
+}
+
+function getDiscogsMasterMetadata_(masterId, token, discogs) {
+  const cacheStartedAt = Date.now();
+  const cache = CacheService.getScriptCache();
+  const cacheKey = `discogs-master-${masterId}`;
+  const cached = cache.get(cacheKey);
+  if (discogs) discogs.leerCacheMs += Date.now() - cacheStartedAt;
+  if (cached) {
+    if (discogs) discogs.aciertosCache++;
+    return JSON.parse(cached);
+  }
+
+  if (discogs) discogs.fallosCache++;
+  const response = fetchDiscogs_(`https://api.discogs.com/masters/${masterId}`, token, discogs);
+  if (!response) return null;
+  const status = response.getResponseCode();
+  if (status !== 200) throw new Error(`HTTP ${status} para máster ${masterId}`);
+
+  const master = JSON.parse(response.getContentText());
+  const metadata = { title: String(master.title || '').trim(), year: Number(master.year) || null };
+  cache.put(cacheKey, JSON.stringify(metadata), 21600);
+  return metadata;
+}
+
+function getDiscogsReleaseMetadata_(discogsUrl, token, discogs, { requireMasterId = false } = {}) {
   const releaseId = discogsReleaseId_(discogsUrl);
   if (!releaseId) return null;
 
@@ -1301,30 +1357,16 @@ function getDiscogsReleaseMetadata_(discogsUrl, token, discogs) {
 
   if (cached) {
     const metadata = JSON.parse(cached);
-    // Las entradas anteriores no incluían Características.
-    if (typeof metadata.features === 'string') {
+    // Una edición sin máster guarda masterId: null. Las entradas anteriores no tienen el campo.
+    if (typeof metadata.features === 'string' && (!requireMasterId || metadata.masterId !== undefined)) {
       if (discogs) discogs.aciertosCache++;
       return metadata;
     }
   }
 
   if (discogs) discogs.fallosCache++;
-  const response = fetchDiscogs_(`https://api.discogs.com/releases/${releaseId}`, token, discogs);
-  if (!response) return null;
-
-  const status =
-    response.getResponseCode();
-
-  if (status !== 200) {
-    throw new Error(
-      `HTTP ${status} para release ${releaseId}`
-    );
-  }
-
-  const release =
-    JSON.parse(
-      response.getContentText()
-    );
+  const release = fetchDiscogsRelease_(releaseId, token, discogs);
+  if (!release) return null;
 
   const image =
     (release.images || [])
@@ -1333,6 +1375,7 @@ function getDiscogsReleaseMetadata_(discogsUrl, token, discogs) {
 
   const metadata = {
     releaseId,
+    masterId: Number(release.master_id) || null,
     artistCredits: (release.artists || []).map(artist => ({
       name: String(artist.name || '').trim(),
       variation: String(artist.anv || '').trim(),
@@ -1363,6 +1406,14 @@ function getDiscogsReleaseMetadata_(discogsUrl, token, discogs) {
   );
 
   return metadata;
+}
+
+function fetchDiscogsRelease_(releaseId, token, discogs) {
+  const response = fetchDiscogs_(`https://api.discogs.com/releases/${releaseId}`, token, discogs);
+  if (!response) return null;
+  const status = response.getResponseCode();
+  if (status !== 200) throw new Error(`HTTP ${status} para release ${releaseId}`);
+  return JSON.parse(response.getContentText());
 }
 
 function discogsReleaseId_(url) {
